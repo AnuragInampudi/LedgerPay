@@ -1,0 +1,11 @@
+# api-gateway. Routes and defaults are packaged in the jar
+# (api-gateway/src/main/resources/application.yml); values here override them.
+
+info:
+  config:
+    file: api-gateway.yml
+
+ledgerpay:
+  gateway:
+    cors:
+      allowed-origins: http://localhost:3000

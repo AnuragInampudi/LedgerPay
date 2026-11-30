@@ -1,0 +1,26 @@
+# Settings for every Spring test of payment-service (@ActiveProfiles("test")).
+PAYMENT_DB_PASSWORD: not-used-in-tests
+PAYMENT_SERVICE_CLIENT_SECRET: test-client-secret
+
+spring:
+  cloud:
+    config:
+      enabled: false
+eureka:
+  client:
+    enabled: false
+
+ledgerpay:
+  outbox:
+    poll-interval: 200ms
+  resilience:
+    account-service:
+      retry-initial-wait: 20ms        # keep the retry tests fast
+      circuit-sliding-window-size: 6  # so a test can open the circuit with a few calls
+      circuit-open-duration: 60s
+  payments:
+    verification:
+      job-interval: 1h                # tests call the verifier directly
+
+spring.cloud.openfeign.client.config.default:
+  read-timeout: 500   # so the slow-response test does not have to wait for the real 2 s

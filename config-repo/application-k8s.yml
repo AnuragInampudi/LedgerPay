@@ -1,0 +1,12 @@
+# Added for every service started with the "k8s" profile (Phase 11).
+# Kubernetes has its own service discovery (DNS names of Services), so Eureka is switched off
+# and services call each other by URL, e.g. http://account-service:8082.
+
+eureka:
+  client:
+    enabled: false
+
+logging:
+  structured:
+    format:
+      console: ecs   # one JSON object per log line

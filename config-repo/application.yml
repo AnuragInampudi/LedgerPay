@@ -1,0 +1,34 @@
+# Shared defaults: the Config Server sends this file to EVERY service.
+# Order of precedence (highest wins):
+#   {service}-{profile}.yml  >  {service}.yml  >  application-{profile}.yml  >  application.yml
+# Anything from the Config Server overrides the application.yml packaged inside a service's jar.
+#
+# No secrets in this folder. Passwords are ${ENVIRONMENT_VARIABLES}, resolved inside the service
+# that receives the file, from that service's own environment.
+
+eureka:
+  client:
+    service-url:
+      # where every service finds the registry
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+  instance:
+    # register the IP address rather than the machine's host name (reliable inside Docker)
+    prefer-ip-address: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: true   # show "info.*" properties on /actuator/info
+
+info:
+  config:
+    # Visible on /actuator/info of a client: proves its configuration came from the Config Server.
+    source: config-server

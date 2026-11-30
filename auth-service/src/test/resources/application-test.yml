@@ -1,0 +1,20 @@
+# Settings for every Spring test of auth-service (@ActiveProfiles("test")).
+# Nothing here is a real secret: the values only satisfy placeholders. Tests that need a
+# database or a broker get the real connection from Testcontainers (@ServiceConnection).
+
+AUTH_DB_PASSWORD: not-used-in-tests
+
+spring:
+  cloud:
+    config:
+      enabled: false      # no Config Server during tests
+eureka:
+  client:
+    enabled: false        # no registry during tests
+
+ledgerpay:
+  security:
+    password:
+      bcrypt-strength: 4  # the minimum: keeps hashing fast in tests
+  outbox:
+    poll-interval: 200ms

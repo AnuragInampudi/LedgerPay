@@ -1,0 +1,33 @@
+# Build output
+target/
+*.class
+*.log
+logs/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.settings/
+.project
+.classpath
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Secrets - never commit these (CLAUDE.md: no secrets in the repo)
+.env
+infra/.env
+infra/keys/*.pem
+infra/keys/*.key
+http/http-client.private.env.json
+*.jks
+*.p12
+
+# Generated at runtime by batch-service
+reports/
+statements/
+
+# Claude Code local settings
+.claude/settings.local.json

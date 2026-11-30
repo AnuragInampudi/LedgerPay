@@ -1,0 +1,6 @@
+LedgerPay {{ .Chart.AppVersion }} is deployed in namespace "{{ .Release.Namespace }}" with image tag "{{ .Values.image.tag }}".
+
+  Pods:        kubectl -n {{ .Release.Namespace }} get pods
+  API gateway: http://localhost:8080        (NodePort 30080, published by the kind cluster)
+  Mailpit:     http://localhost:8025        (NodePort {{ .Values.mailpit.nodePort }})
+  Smoke test:  scripts/k8s-smoke.sh   or   scripts\k8s-smoke.ps1

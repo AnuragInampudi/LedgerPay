@@ -1,0 +1,4 @@
+# The image build only needs the already-built jars. Ignoring everything else keeps the build
+# context tiny (fast) and guarantees that .env files, keys and .git can never end up in an image.
+**
+!*/target/*.jar

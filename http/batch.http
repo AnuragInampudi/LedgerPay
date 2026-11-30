@@ -1,0 +1,82 @@
+### LedgerPay - batch-service demo requests (administrators only)
+###
+### Run http/auth.http request 9 first (administrator login): this file uses {{adminToken}}.
+### Change the dates to today / this month (UTC) to see your own data.
+
+### 1. Start the reconciliation job for a business date -> 202 with an executionId
+POST {{batchUrl}}/api/v1/admin/jobs/dailyReconciliationJob/runs
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "params": { "businessDate": "2026-11-30" }
+}
+
+> {%
+    client.global.set("reconExecutionId", response.body.executionId);
+%}
+
+### 2. Its status: COMPLETED, and for every step how many items were read, written, filtered
+GET {{batchUrl}}/api/v1/admin/jobs/dailyReconciliationJob/runs/{{reconExecutionId}}
+Authorization: Bearer {{adminToken}}
+
+### 3. What it found: accountsChecked, mismatches, unbalancedJournals and the discrepancies
+GET {{batchUrl}}/api/v1/admin/recon/runs?date=2026-11-30
+Authorization: Bearer {{adminToken}}
+
+### 4. The SAME parameters again -> 409 JOB_ALREADY_COMPLETED (a job instance succeeds once)
+POST {{batchUrl}}/api/v1/admin/jobs/dailyReconciliationJob/runs
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "params": { "businessDate": "2026-11-30" }
+}
+
+### 5. Run it again on purpose: one more identifying parameter makes it a new job instance -> 202
+POST {{batchUrl}}/api/v1/admin/jobs/dailyReconciliationJob/runs
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "params": { "businessDate": "2026-11-30", "runTag": "second-run" }
+}
+
+### 6. Restart a COMPLETED run -> 409 JOB_NOT_RESTARTABLE (only failed or stopped runs can be continued)
+POST {{batchUrl}}/api/v1/admin/jobs/dailyReconciliationJob/runs/{{reconExecutionId}}/restart
+Authorization: Bearer {{adminToken}}
+
+### 7. Start the statement job for a month -> 202; each customer gets a mail (see Mailpit, http://localhost:8025)
+POST {{batchUrl}}/api/v1/admin/jobs/monthlyStatementJob/runs
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "params": { "period": "2026-11" }
+}
+
+> {%
+    client.global.set("statementExecutionId", response.body.executionId);
+%}
+
+### 8. Its status: look for the steps named statementWorker:partition0, partition1, ...
+GET {{batchUrl}}/api/v1/admin/jobs/monthlyStatementJob/runs/{{statementExecutionId}}
+Authorization: Bearer {{adminToken}}
+
+### 9. A mistake in the parameters -> 422 INVALID_JOB_PARAMETERS
+POST {{batchUrl}}/api/v1/admin/jobs/monthlyStatementJob/runs
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{
+  "params": { "period": "November" }
+}
+
+### 10. As a customer -> 403
+POST {{batchUrl}}/api/v1/admin/jobs/dailyReconciliationJob/runs
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "params": { "businessDate": "2026-11-30" }
+}

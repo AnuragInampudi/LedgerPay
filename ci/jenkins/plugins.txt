@@ -1,0 +1,19 @@
+# Jenkins plugins of the LedgerPay lab. No versions: the newest compatible ones are installed when
+# the image is built. (A team would pin versions, so that every build of the image is the same.)
+
+# Pipelines ("Jenkinsfile")
+workflow-aggregator
+pipeline-stage-view
+# Checking out the Git repository
+git
+# Test results and coverage in the Jenkins UI
+junit
+coverage
+# docker.build / docker.image steps
+docker-workflow
+# Time stamps in the console log; cleanWs()
+timestamper
+ws-cleanup
+# Configuration as Code (casc.yaml) and the Job DSL it uses to create the pipeline job
+configuration-as-code
+job-dsl

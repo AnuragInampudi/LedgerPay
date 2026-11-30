@@ -1,0 +1,13 @@
+# batch-service. Its defaults are packaged in the jar; values here override them.
+
+info:
+  config:
+    file: batch-service.yml
+
+ledgerpay:
+  batch:
+    grid-size: 4                  # partitions of the monthly statement job
+    scheduling:
+      # Spring cron: second minute hour day-of-month month day-of-week, evaluated in UTC
+      reconciliation-cron: "0 30 1 * * *"   # every day 01:30, for the day before
+      statement-cron: "0 0 2 1 * *"         # on the 1st at 02:00, for the month before

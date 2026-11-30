@@ -1,0 +1,397 @@
+# LedgerPay local runtime.
+#
+#   docker compose -f infra/docker-compose.yml --profile infra up -d
+#
+# Profiles (a service only starts when one of its profiles is requested):
+#   infra    - Oracle, ActiveMQ, Mailpit                  (Phase 0, this file)
+#   platform - config-server, discovery-server, api-gateway
+#   apps     - the five business services                 (added from Phase 3)
+#
+# Passwords come from infra/.env (copy infra/.env.example). "${VAR:?msg}" makes Compose
+# stop with a clear message instead of starting a database with an empty password.
+# Ports are published on 127.0.0.1 only, so nothing is reachable from the network.
+
+name: ledgerpay
+
+services:
+
+  oracle:
+    image: gvenzl/oracle-free:23-slim-faststart
+    container_name: ledgerpay-oracle
+    profiles: ["infra"]
+    environment:
+      ORACLE_PASSWORD: ${ORACLE_PASSWORD:?set ORACLE_PASSWORD in infra/.env}
+      # read by oracle/init/01-create-schemas.sh on the very first start
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:?set AUTH_DB_PASSWORD in infra/.env}
+      ACCOUNT_DB_PASSWORD: ${ACCOUNT_DB_PASSWORD:?set ACCOUNT_DB_PASSWORD in infra/.env}
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:?set PAYMENT_DB_PASSWORD in infra/.env}
+      NOTIFY_DB_PASSWORD: ${NOTIFY_DB_PASSWORD:?set NOTIFY_DB_PASSWORD in infra/.env}
+      BATCH_DB_PASSWORD: ${BATCH_DB_PASSWORD:?set BATCH_DB_PASSWORD in infra/.env}
+    ports:
+      - "127.0.0.1:1521:1521"
+    volumes:
+      - oracle-data:/opt/oracle/oradata
+      # scripts in this folder run ONCE, when the data volume is empty
+      - ./oracle/init:/container-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+    mem_limit: 2g
+
+  activemq:
+    image: apache/activemq-classic:6.2.0
+    container_name: ledgerpay-activemq
+    profiles: ["infra"]
+    environment:
+      # resolved by the ${...} placeholders in activemq/activemq.xml
+      LEDGERPAY_BROKER_USER: ${ACTIVEMQ_USER:?set ACTIVEMQ_USER in infra/.env}
+      LEDGERPAY_BROKER_PASSWORD: ${ACTIVEMQ_PASSWORD:?set ACTIVEMQ_PASSWORD in infra/.env}
+      # web console login, applied by the image's entrypoint
+      ACTIVEMQ_WEB_USER: ${ACTIVEMQ_WEB_USER:?set ACTIVEMQ_WEB_USER in infra/.env}
+      ACTIVEMQ_WEB_PASSWORD: ${ACTIVEMQ_WEB_PASSWORD:?set ACTIVEMQ_WEB_PASSWORD in infra/.env}
+      # The image default is -Xmx1G, which does not fit a 512 MB container.
+      ACTIVEMQ_OPTS: >-
+        -Xms64M -Xmx384M
+        -Djava.util.logging.config.file=logging.properties
+        -Djava.security.auth.login.config=/opt/apache-activemq/conf/login.config
+        -Djetty.host=0.0.0.0
+    ports:
+      - "127.0.0.1:61616:61616"   # JMS (OpenWire)
+      - "127.0.0.1:8161:8161"     # web console
+    volumes:
+      - ./activemq/activemq.xml:/opt/apache-activemq/conf/activemq.xml:ro
+      - activemq-data:/opt/apache-activemq/data
+    healthcheck:
+      # succeeds when something is listening on the JMS port
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/61616'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    mem_limit: 512m
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: ledgerpay-mailpit
+    profiles: ["infra"]
+    ports:
+      - "127.0.0.1:1025:1025"   # SMTP
+      - "127.0.0.1:8025:8025"   # web UI + API
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    mem_limit: 128m
+
+  # ---------------------------------------------------------------------------------------
+  # platform profile. Images are built from the root Dockerfile out of jars that must exist
+  # first: run scripts/build-images (= mvnw package + docker compose build).
+  # ---------------------------------------------------------------------------------------
+
+  config-server:
+    image: ledgerpay/config-server:local
+    build:
+      context: ..
+      args:
+        MODULE: config-server
+    container_name: ledgerpay-config-server
+    profiles: ["platform"]
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      # the JVM may use 75 % of the container's memory limit for its heap
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75
+      CONFIG_REPO_LOCATION: file:/config-repo
+      CONFIG_SERVER_USER: ${CONFIG_SERVER_USER:?set CONFIG_SERVER_USER in infra/.env}
+      CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:?set CONFIG_SERVER_PASSWORD in infra/.env}
+    ports:
+      - "127.0.0.1:8888:8888"
+    volumes:
+      # mounted, not copied into the image: edit a file on the host and the server serves the new version
+      - ../config-repo:/config-repo:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8888/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    mem_limit: 512m
+
+  discovery-server:
+    image: ledgerpay/discovery-server:local
+    build:
+      context: ..
+      args:
+        MODULE: discovery-server
+    container_name: ledgerpay-discovery-server
+    profiles: ["platform"]
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75
+      CONFIG_SERVER_URL: http://config-server:8888
+      CONFIG_SERVER_USER: ${CONFIG_SERVER_USER:?set CONFIG_SERVER_USER in infra/.env}
+      CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:?set CONFIG_SERVER_PASSWORD in infra/.env}
+    ports:
+      - "127.0.0.1:8761:8761"
+    depends_on:
+      # wait until the Config Server answers its health check, not merely until its container started
+      config-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8761/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    mem_limit: 512m
+
+  api-gateway:
+    image: ledgerpay/api-gateway:local
+    build:
+      context: ..
+      args:
+        MODULE: api-gateway
+    container_name: ledgerpay-api-gateway
+    profiles: ["platform"]
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75
+      CONFIG_SERVER_URL: http://config-server:8888
+      CONFIG_SERVER_USER: ${CONFIG_SERVER_USER:?set CONFIG_SERVER_USER in infra/.env}
+      CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:?set CONFIG_SERVER_PASSWORD in infra/.env}
+      # Where the gateway downloads the public key for verifying tokens. Fetched on the first
+      # request that carries a token, so the gateway starts even before auth-service is up.
+      AUTH_JWKS_URI: http://auth-service:8081/.well-known/jwks.json
+    ports:
+      - "127.0.0.1:8080:8080"   # the one address clients use
+    depends_on:
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    mem_limit: 512m
+
+  # ---------------------------------------------------------------------------------------
+  # apps profile: the business services. They need infra AND platform to be running.
+  # ---------------------------------------------------------------------------------------
+
+  auth-service:
+    image: ledgerpay/auth-service:local
+    build:
+      context: ..
+      args:
+        MODULE: auth-service
+    container_name: ledgerpay-auth-service
+    profiles: ["apps"]
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75
+      CONFIG_SERVER_URL: http://config-server:8888
+      CONFIG_SERVER_USER: ${CONFIG_SERVER_USER:?set CONFIG_SERVER_USER in infra/.env}
+      CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:?set CONFIG_SERVER_PASSWORD in infra/.env}
+      ORACLE_HOST: oracle
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:?set AUTH_DB_PASSWORD in infra/.env}
+      ACTIVEMQ_HOST: activemq
+      ACTIVEMQ_USER: ${ACTIVEMQ_USER:?set ACTIVEMQ_USER in infra/.env}
+      ACTIVEMQ_PASSWORD: ${ACTIVEMQ_PASSWORD:?set ACTIVEMQ_PASSWORD in infra/.env}
+      # RSA key pair for signing JWTs, mounted below (run infra/keys/generate-dev-keys first)
+      JWT_PRIVATE_KEY_LOCATION: file:/keys/private.pem
+      JWT_PUBLIC_KEY_LOCATION: file:/keys/public.pem
+      # passwords of the seeded demo data
+      AUTH_ADMIN_PASSWORD: ${AUTH_ADMIN_PASSWORD:?set AUTH_ADMIN_PASSWORD in infra/.env}
+      AUTH_DEMO_CUSTOMER_PASSWORD: ${AUTH_DEMO_CUSTOMER_PASSWORD:?set AUTH_DEMO_CUSTOMER_PASSWORD in infra/.env}
+      PAYMENT_SERVICE_CLIENT_SECRET: ${PAYMENT_SERVICE_CLIENT_SECRET:?set PAYMENT_SERVICE_CLIENT_SECRET in infra/.env}
+    ports:
+      - "127.0.0.1:8081:8081"
+    volumes:
+      # Only auth-service ever sees the private key. Read-only.
+      - ./keys:/keys:ro
+    depends_on:
+      oracle:
+        condition: service_healthy
+      activemq:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8081/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 40s
+    mem_limit: 512m
+
+  account-service:
+    image: ledgerpay/account-service:local
+    build:
+      context: ..
+      args:
+        MODULE: account-service
+    container_name: ledgerpay-account-service
+    profiles: ["apps"]
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75
+      CONFIG_SERVER_URL: http://config-server:8888
+      CONFIG_SERVER_USER: ${CONFIG_SERVER_USER:?set CONFIG_SERVER_USER in infra/.env}
+      CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:?set CONFIG_SERVER_PASSWORD in infra/.env}
+      ORACLE_HOST: oracle
+      ACCOUNT_DB_PASSWORD: ${ACCOUNT_DB_PASSWORD:?set ACCOUNT_DB_PASSWORD in infra/.env}
+      # only the PUBLIC key is needed here, and it is downloaded from auth-service
+      AUTH_JWKS_URI: http://auth-service:8081/.well-known/jwks.json
+    ports:
+      - "127.0.0.1:8082:8082"
+    depends_on:
+      oracle:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8082/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 40s
+    mem_limit: 512m
+
+  payment-service:
+    image: ledgerpay/payment-service:local
+    build:
+      context: ..
+      args:
+        MODULE: payment-service
+    container_name: ledgerpay-payment-service
+    profiles: ["apps"]
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75
+      CONFIG_SERVER_URL: http://config-server:8888
+      CONFIG_SERVER_USER: ${CONFIG_SERVER_USER:?set CONFIG_SERVER_USER in infra/.env}
+      CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:?set CONFIG_SERVER_PASSWORD in infra/.env}
+      ORACLE_HOST: oracle
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:?set PAYMENT_DB_PASSWORD in infra/.env}
+      ACTIVEMQ_HOST: activemq
+      ACTIVEMQ_USER: ${ACTIVEMQ_USER:?set ACTIVEMQ_USER in infra/.env}
+      ACTIVEMQ_PASSWORD: ${ACTIVEMQ_PASSWORD:?set ACTIVEMQ_PASSWORD in infra/.env}
+      AUTH_JWKS_URI: http://auth-service:8081/.well-known/jwks.json
+      # how payment-service proves who it is when it asks auth-service for a service token
+      PAYMENT_SERVICE_CLIENT_SECRET: ${PAYMENT_SERVICE_CLIENT_SECRET:?set PAYMENT_SERVICE_CLIENT_SECRET in infra/.env}
+    ports:
+      - "127.0.0.1:8083:8083"
+    depends_on:
+      oracle:
+        condition: service_healthy
+      activemq:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8083/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 40s
+    mem_limit: 512m
+
+  notification-service:
+    image: ledgerpay/notification-service:local
+    build:
+      context: ..
+      args:
+        MODULE: notification-service
+    container_name: ledgerpay-notification-service
+    profiles: ["apps"]
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75
+      CONFIG_SERVER_URL: http://config-server:8888
+      CONFIG_SERVER_USER: ${CONFIG_SERVER_USER:?set CONFIG_SERVER_USER in infra/.env}
+      CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:?set CONFIG_SERVER_PASSWORD in infra/.env}
+      ORACLE_HOST: oracle
+      NOTIFY_DB_PASSWORD: ${NOTIFY_DB_PASSWORD:?set NOTIFY_DB_PASSWORD in infra/.env}
+      ACTIVEMQ_HOST: activemq
+      ACTIVEMQ_USER: ${ACTIVEMQ_USER:?set ACTIVEMQ_USER in infra/.env}
+      ACTIVEMQ_PASSWORD: ${ACTIVEMQ_PASSWORD:?set ACTIVEMQ_PASSWORD in infra/.env}
+      AUTH_JWKS_URI: http://auth-service:8081/.well-known/jwks.json
+      # Mailpit catches every mail; nothing leaves the machine
+      MAIL_HOST: mailpit
+    ports:
+      - "127.0.0.1:8084:8084"
+    depends_on:
+      oracle:
+        condition: service_healthy
+      activemq:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8084/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 40s
+    mem_limit: 512m
+
+  batch-service:
+    image: ledgerpay/batch-service:local
+    build:
+      context: ..
+      args:
+        MODULE: batch-service
+    container_name: ledgerpay-batch-service
+    profiles: ["apps"]
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75
+      CONFIG_SERVER_URL: http://config-server:8888
+      CONFIG_SERVER_USER: ${CONFIG_SERVER_USER:?set CONFIG_SERVER_USER in infra/.env}
+      CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:?set CONFIG_SERVER_PASSWORD in infra/.env}
+      ORACLE_HOST: oracle
+      BATCH_DB_PASSWORD: ${BATCH_DB_PASSWORD:?set BATCH_DB_PASSWORD in infra/.env}
+      ACTIVEMQ_HOST: activemq
+      ACTIVEMQ_USER: ${ACTIVEMQ_USER:?set ACTIVEMQ_USER in infra/.env}
+      ACTIVEMQ_PASSWORD: ${ACTIVEMQ_PASSWORD:?set ACTIVEMQ_PASSWORD in infra/.env}
+      AUTH_JWKS_URI: http://auth-service:8081/.well-known/jwks.json
+      # CSV reports and statements; inside the container, so they are gone when it is removed
+      BATCH_OUTPUT_DIR: /tmp/batch-output
+    ports:
+      - "127.0.0.1:8085:8085"
+    depends_on:
+      oracle:
+        condition: service_healthy
+      activemq:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8085/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 40s
+    mem_limit: 512m
+
+volumes:
+  oracle-data:
+  activemq-data:

@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  LedgerPay broker configuration for ActiveMQ Classic 6.x.
+  Based on the default conf/activemq.xml of the 6.2.0 distribution, with three changes:
+    1. every queue gets its OWN dead-letter queue, named DLQ.<queue>   (spec 8.7 / 9)
+    2. clients must log in (user + password come from environment variables)
+    3. only the OpenWire (JMS) transport is open; AMQP / STOMP / MQTT / WS are not used
+-->
+<beans
+  xmlns="http://www.springframework.org/schema/beans"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans.xsd
+  http://activemq.apache.org/schema/core http://activemq.apache.org/schema/core/activemq-core.xsd">
+
+    <!--
+      Resolves ${...} placeholders below. It looks in credentials.properties first, then falls
+      back to JVM system properties and then to environment variables - that fallback is how
+      ${LEDGERPAY_BROKER_USER} is filled from docker-compose.yml.
+    -->
+    <bean class="org.springframework.beans.factory.config.PropertyPlaceholderConfigurer">
+        <property name="locations">
+            <value>file:${activemq.conf}/credentials.properties</value>
+        </property>
+    </bean>
+
+    <broker xmlns="http://activemq.apache.org/schema/core" brokerName="ledgerpay" dataDirectory="${activemq.data}">
+
+        <destinationPolicy>
+            <policyMap>
+                <policyEntries>
+                    <!-- ">" is the ActiveMQ wildcard for "every queue" -->
+                    <policyEntry queue=">">
+                        <deadLetterStrategy>
+                            <!--
+                              Default behaviour is ONE shared queue "ActiveMQ.DLQ" for everything.
+                              With this strategy a message that keeps failing on payment.events
+                              ends up in DLQ.payment.events, so we can see which flow is broken.
+                            -->
+                            <individualDeadLetterStrategy queuePrefix="DLQ." useQueueForQueueMessages="true"/>
+                        </deadLetterStrategy>
+                    </policyEntry>
+                </policyEntries>
+            </policyMap>
+        </destinationPolicy>
+
+        <managementContext>
+            <managementContext createConnector="false"/>
+        </managementContext>
+
+        <!-- KahaDB = the file-based message store; messages survive a broker restart -->
+        <persistenceAdapter>
+            <kahaDB directory="${activemq.data}/kahadb"/>
+        </persistenceAdapter>
+
+        <plugins>
+            <simpleAuthenticationPlugin anonymousAccessAllowed="false">
+                <users>
+                    <authenticationUser username="${LEDGERPAY_BROKER_USER}"
+                                        password="${LEDGERPAY_BROKER_PASSWORD}"
+                                        groups="users,admins"/>
+                </users>
+            </simpleAuthenticationPlugin>
+        </plugins>
+
+        <!-- small limits: this is a laptop, the defaults (100 GB store) only produce warnings -->
+        <systemUsage>
+            <systemUsage>
+                <memoryUsage>
+                    <memoryUsage percentOfJvmHeap="70"/>
+                </memoryUsage>
+                <storeUsage>
+                    <storeUsage limit="1 gb"/>
+                </storeUsage>
+                <tempUsage>
+                    <tempUsage limit="512 mb"/>
+                </tempUsage>
+            </systemUsage>
+        </systemUsage>
+
+        <transportConnectors>
+            <transportConnector name="openwire"
+                                uri="tcp://0.0.0.0:61616?maximumConnections=1000&amp;wireFormat.maxFrameSize=104857600"/>
+        </transportConnectors>
+
+        <shutdownHooks>
+            <bean xmlns="http://www.springframework.org/schema/beans" class="org.apache.activemq.hooks.SpringContextHook"/>
+        </shutdownHooks>
+    </broker>
+
+    <!-- web console on :8161 (shipped with the image) -->
+    <import resource="jetty.xml"/>
+</beans>

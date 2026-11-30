@@ -1,0 +1,82 @@
+spring:
+  application:
+    name: batch-service
+  config:
+    # More configuration may come from the Config Server (config-repo/batch-service.yml).
+    import: optional:configserver:${CONFIG_SERVER_URL:http://localhost:8888}
+  cloud:
+    config:
+      username: ${CONFIG_SERVER_USER:}
+      password: ${CONFIG_SERVER_PASSWORD:}
+
+  datasource:
+    # "//host:port/service" is Oracle's thin-driver URL; FREEPDB1 is the pluggable database.
+    url: jdbc:oracle:thin:@//${ORACLE_HOST:localhost}:${ORACLE_PORT:1521}/${ORACLE_SERVICE:FREEPDB1}
+    username: ${BATCH_DB_USER:BATCH}
+    password: ${BATCH_DB_PASSWORD}          # no default: must come from the environment
+  flyway:
+    enabled: true             # run db/migration/V*.sql at start-up
+
+  batch:
+    job:
+      # Do NOT run every job when the application starts. Jobs are started by the scheduler
+      # or through the admin API.
+      enabled: false
+    jdbc:
+      # Spring Batch could create its BATCH_ tables itself. Here Flyway does it (V1), like every other table.
+      initialize-schema: never
+
+  activemq:
+    broker-url: tcp://${ACTIVEMQ_HOST:localhost}:${ACTIVEMQ_PORT:61616}
+    user: ${ACTIVEMQ_USER:}
+    password: ${ACTIVEMQ_PASSWORD:}
+
+  threads:
+    virtual:
+      enabled: true
+
+server:
+  port: 8085
+
+ledgerpay:
+  batch:
+    ledger-schema: ACCOUNT           # where account-service keeps ACCOUNTS, JOURNAL_ENTRIES, LEDGER_ENTRIES
+    output-dir: ${BATCH_OUTPUT_DIR:./batch-output}
+    grid-size: 4                     # partitions of the statement job
+    reconciliation-chunk: 500        # accounts per transaction
+    statement-chunk: 100
+    outbox-batch-size: 50
+    outbox-max-attempts: 10
+    scheduling:
+      enabled: true
+      reconciliation-cron: "0 30 1 * * *"   # every day 01:30 UTC, for the day before
+      statement-cron: "0 0 2 1 * *"         # on the 1st at 02:00 UTC, for the month before
+      outbox-delay: 30s
+  security:
+    resource-server:
+      jwk-set-uri: ${AUTH_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+  instance:
+    prefer-ip-address: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        # "Ready" = can do its job: the database and the broker must be reachable.
+        readiness:
+          include: readinessState,db,jms
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html

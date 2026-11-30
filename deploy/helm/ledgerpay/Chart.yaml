@@ -1,0 +1,7 @@
+apiVersion: v2
+name: ledgerpay
+description: LedgerPay - the seven services that run on Kubernetes, plus dev-only Oracle, ActiveMQ and Mailpit
+type: application
+# version of the chart (the packaging); appVersion is the default application version it deploys
+version: 0.1.0
+appVersion: "0.1.0-SNAPSHOT"

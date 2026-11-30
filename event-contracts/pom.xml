@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.ledgerpay</groupId>
+        <artifactId>ledgerpay-parent</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>event-contracts</artifactId>
+    <name>LedgerPay :: event-contracts</name>
+    <description>JMS event records and destination names shared by producers and consumers.</description>
+
+    <!--
+        Library module: a plain jar with NO runtime dependencies at all - only Java records and
+        constants. A contract should not drag a framework into the services that use it.
+    -->
+
+    <properties>
+        <!-- Phase 1 DoD: this library must be covered at 90 %, not just 80 %. -->
+        <jacoco.minimum.line>0.90</jacoco.minimum.line>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- Jackson 3 (tools.jackson), to prove the records serialize the way the services will send them. -->
+        <dependency>
+            <groupId>tools.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <!-- Same execution id as in the parent, so this configuration is merged into it. -->
+                        <id>check</id>
+                        <configuration>
+                            <!-- A library has no domain/service packages: the gate covers every class. -->
+                            <includes combine.self="override">
+                                <include>com/ledgerpay/**</include>
+                            </includes>
+                            <excludes combine.self="override"/>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

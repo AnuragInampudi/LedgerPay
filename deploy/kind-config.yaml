@@ -1,0 +1,26 @@
+# The local Kubernetes cluster for LedgerPay: "kind" = Kubernetes IN Docker. Every node of the
+# cluster is a Docker container. Created by scripts/k8s-up.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: ledgerpay
+
+# Lets each node look up registries in /etc/containerd/certs.d. scripts/k8s-up writes a file
+# there that says: "localhost:5001" is the container "kind-registry". That is how images pushed
+# by Jenkins (or by scripts/k8s-deploy) reach the cluster.
+containerdConfigPatches:
+  - |-
+    [plugins."io.containerd.grpc.v1.cri".registry]
+      config_path = "/etc/containerd/certs.d"
+
+nodes:
+  - role: control-plane
+    # A NodePort Service opens its port on every node. These mappings publish two of them on the
+    # host, on 127.0.0.1 only:
+    extraPortMappings:
+      - containerPort: 30080      # api-gateway (NodePort)
+        hostPort: 8080            # -> http://localhost:8080, the same address as with Docker Compose
+        listenAddress: "127.0.0.1"
+      - containerPort: 30025      # Mailpit web UI and API (NodePort)
+        hostPort: 8025
+        listenAddress: "127.0.0.1"
+  - role: worker

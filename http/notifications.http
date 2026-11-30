@@ -1,0 +1,30 @@
+### LedgerPay - notification-service demo requests
+###
+### Run http/auth.http (requests 1, 4, 9) and http/payments.http (request 1) first: registering
+### and paying are what produce e-mails. This file uses {{token}} and {{adminToken}} saved by them.
+###
+### The mails themselves are in Mailpit: http://localhost:8025
+
+### 1. My notification history, newest first -> WELCOME and PAYMENT_COMPLETED, recipient masked
+GET {{notificationUrl}}/api/v1/notifications
+Authorization: Bearer {{token}}
+
+### 2. Second page, 5 per page
+GET {{notificationUrl}}/api/v1/notifications?page=1&size=5
+Authorization: Bearer {{token}}
+
+### 3. Without a token -> 401 ProblemDetail
+GET {{notificationUrl}}/api/v1/notifications
+
+### 4. Failed notifications as a customer -> 403
+GET {{notificationUrl}}/api/v1/admin/notifications/failed
+Authorization: Bearer {{token}}
+
+### 5. Failed notifications as an administrator -> 200
+###    (empty unless a mail could not be sent after all redeliveries;
+###     try: docker stop ledgerpay-mailpit, make a payment, wait about 10 seconds)
+GET {{notificationUrl}}/api/v1/admin/notifications/failed
+Authorization: Bearer {{adminToken}}
+
+### 6. Mailpit's own API: every mail it holds
+GET http://localhost:8025/api/v1/messages

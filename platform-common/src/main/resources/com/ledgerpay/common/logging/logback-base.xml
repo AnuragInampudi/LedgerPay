@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Shared Logback configuration for every LedgerPay service.
+
+  A service uses it with a three-line src/main/resources/logback-spring.xml:
+
+      <configuration>
+          <include resource="com/ledgerpay/common/logging/logback-base.xml"/>
+      </configuration>
+
+  The file must be named logback-SPRING.xml (not logback.xml): only then does Spring Boot process
+  the <springProfile> and <springProperty> tags used below.
+
+  What you get, by Spring profile:
+    docker, k8s   -> one JSON object per line (Elastic Common Schema), written to the console.
+                     Containers log to stdout; the platform collects it. MDC values (correlationId,
+                     userId ...) become JSON fields automatically.
+    anything else -> coloured, human-readable console lines with [correlationId] [userId].
+    local         -> additionally a rolling file logs/<application-name>.log
+                     (new file each day or at 10 MB, kept for 7 days).
+
+  Decision (spec 6.2 "pick one and document it"): JSON logs use Spring Boot's built-in structured
+  logging (StructuredLogEncoder, format "ecs"), so no extra JSON-encoder library is needed.
+-->
+<included>
+    <springProperty scope="context" name="APP_NAME" source="spring.application.name" defaultValue="application"/>
+
+    <!-- %X{key:-} prints an MDC value, or nothing when it is absent. Defined before defaults.xml so ours wins. -->
+    <property name="CONSOLE_LOG_PATTERN"
+              value="%clr(%d{HH:mm:ss.SSS}){faint} %clr(%5p) %clr([%X{correlationId:-}] [%X{userId:-}]){magenta} %clr(%-40.40logger{39}){cyan} : %m%n%wEx"/>
+
+    <springProfile name="docker | k8s">
+        <property name="CONSOLE_LOG_STRUCTURED_FORMAT" value="ecs"/>
+    </springProfile>
+
+    <!-- Spring Boot's own defaults: colour converters, charset, sensible levels for noisy libraries -->
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+
+    <springProfile name="docker | k8s">
+        <include resource="org/springframework/boot/logging/logback/structured-console-appender.xml"/>
+    </springProfile>
+    <springProfile name="!(docker | k8s)">
+        <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+    </springProfile>
+
+    <springProfile name="local">
+        <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+            <file>logs/${APP_NAME}.log</file>
+            <encoder>
+                <pattern>%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %5p [%X{correlationId:-}] [%X{userId:-}] [%t] %logger{39} : %m%n%wEx</pattern>
+                <charset>UTF-8</charset>
+            </encoder>
+            <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+                <fileNamePattern>logs/${APP_NAME}.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
+                <maxFileSize>10MB</maxFileSize>
+                <maxHistory>7</maxHistory>
+                <totalSizeCap>200MB</totalSizeCap>
+            </rollingPolicy>
+        </appender>
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+            <appender-ref ref="FILE"/>
+        </root>
+    </springProfile>
+
+    <springProfile name="!local">
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+        </root>
+    </springProfile>
+</included>

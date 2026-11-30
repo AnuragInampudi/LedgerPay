@@ -1,0 +1,70 @@
+-- TEST ONLY. In production these three tables belong to account-service (schema ACCOUNT) and
+-- batch-service may only read them. The integration tests have one throw-away database user,
+-- so the tables are created here, with the columns the jobs read.
+
+CREATE TABLE ACCOUNTS (
+    ID             NUMBER(19)    NOT NULL,
+    PUBLIC_ID      VARCHAR2(36)  NOT NULL,
+    ACCOUNT_NUMBER VARCHAR2(12)  NOT NULL,
+    OWNER_USER_ID  VARCHAR2(36)  NOT NULL,
+    TYPE           VARCHAR2(20)  NOT NULL,
+    CURRENCY       VARCHAR2(3)   NOT NULL,
+    BALANCE        NUMBER(19,4)  DEFAULT 0 NOT NULL,
+    STATUS         VARCHAR2(20)  NOT NULL,
+    NICKNAME       VARCHAR2(100),
+    CREATED_AT     TIMESTAMP(6)  NOT NULL,
+    UPDATED_AT     TIMESTAMP(6)  NOT NULL,
+    CREATED_BY     VARCHAR2(64)  NOT NULL,
+    VERSION        NUMBER(10)    DEFAULT 0 NOT NULL,
+    CONSTRAINT PK_ACCOUNTS PRIMARY KEY (ID),
+    CONSTRAINT UK_ACCOUNTS_PUBLIC_ID UNIQUE (PUBLIC_ID),
+    CONSTRAINT UK_ACCOUNTS_NUMBER UNIQUE (ACCOUNT_NUMBER),
+    CONSTRAINT CK_ACCOUNTS_TYPE CHECK (TYPE IN ('CHECKING', 'SAVINGS', 'SYSTEM_FUNDING')),
+    CONSTRAINT CK_ACCOUNTS_STATUS CHECK (STATUS IN ('ACTIVE', 'FROZEN', 'CLOSED')),
+    -- The last line of defence: whatever the Java code does, a customer balance cannot go
+    -- below zero. System accounts (the source of sandbox deposits) may.
+    CONSTRAINT CK_ACCOUNTS_BALANCE CHECK (TYPE LIKE 'SYSTEM%' OR BALANCE >= 0)
+);
+CREATE INDEX IX_ACCOUNTS_OWNER ON ACCOUNTS (OWNER_USER_ID);
+
+
+CREATE TABLE JOURNAL_ENTRIES (
+    ID          NUMBER(19)    NOT NULL,
+    PUBLIC_ID   VARCHAR2(36)  NOT NULL,
+    REFERENCE   VARCHAR2(64)  NOT NULL,
+    TYPE        VARCHAR2(20)  NOT NULL,
+    DESCRIPTION VARCHAR2(200),
+    CURRENCY    VARCHAR2(3)   NOT NULL,
+    AMOUNT      NUMBER(19,4)  NOT NULL,
+    CREATED_AT  TIMESTAMP(6)  NOT NULL,
+    CREATED_BY  VARCHAR2(64)  NOT NULL,
+    CONSTRAINT PK_JOURNAL_ENTRIES PRIMARY KEY (ID),
+    CONSTRAINT UK_JOURNAL_PUBLIC_ID UNIQUE (PUBLIC_ID),
+    -- This unique constraint is what makes posting idempotent: the same reference
+    -- (payment-service sends the payment ID) can never be booked twice.
+    CONSTRAINT UK_JOURNAL_REFERENCE UNIQUE (REFERENCE),
+    CONSTRAINT CK_JOURNAL_TYPE CHECK (TYPE IN ('TRANSFER', 'DEPOSIT', 'REVERSAL')),
+    CONSTRAINT CK_JOURNAL_AMOUNT CHECK (AMOUNT > 0)
+);
+
+
+-- Append-only: rows are inserted and never updated or deleted. A mistake is corrected by a
+-- new journal of type REVERSAL, so the history always shows what really happened.
+CREATE TABLE LEDGER_ENTRIES (
+    ID            NUMBER(19)   NOT NULL,
+    JOURNAL_ID    NUMBER(19)   NOT NULL,
+    ACCOUNT_ID    NUMBER(19)   NOT NULL,
+    DIRECTION     VARCHAR2(10) NOT NULL,
+    AMOUNT        NUMBER(19,4) NOT NULL,
+    BALANCE_AFTER NUMBER(19,4) NOT NULL,
+    CREATED_AT    TIMESTAMP(6) NOT NULL,
+    CONSTRAINT PK_LEDGER_ENTRIES PRIMARY KEY (ID),
+    CONSTRAINT FK_LEDGER_JOURNAL FOREIGN KEY (JOURNAL_ID) REFERENCES JOURNAL_ENTRIES (ID),
+    CONSTRAINT FK_LEDGER_ACCOUNT FOREIGN KEY (ACCOUNT_ID) REFERENCES ACCOUNTS (ID),
+    CONSTRAINT CK_LEDGER_DIRECTION CHECK (DIRECTION IN ('DEBIT', 'CREDIT')),
+    CONSTRAINT CK_LEDGER_AMOUNT CHECK (AMOUNT > 0)
+);
+-- Oracle does not index foreign keys by itself. Both are needed: "entries of a journal" and
+-- "statement of an account, newest first".
+CREATE INDEX IX_LEDGER_JOURNAL ON LEDGER_ENTRIES (JOURNAL_ID);
+CREATE INDEX IX_LEDGER_ACCOUNT_CREATED ON LEDGER_ENTRIES (ACCOUNT_ID, CREATED_AT);

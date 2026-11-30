@@ -1,0 +1,90 @@
+spring:
+  application:
+    name: account-service
+  config:
+    # More configuration may come from the Config Server (config-repo/account-service.yml).
+    import: optional:configserver:${CONFIG_SERVER_URL:http://localhost:8888}
+  cloud:
+    config:
+      username: ${CONFIG_SERVER_USER:}
+      password: ${CONFIG_SERVER_PASSWORD:}
+
+  datasource:
+    # "//host:port/service" is Oracle's thin-driver URL; FREEPDB1 is the pluggable database.
+    url: jdbc:oracle:thin:@//${ORACLE_HOST:localhost}:${ORACLE_PORT:1521}/${ORACLE_SERVICE:FREEPDB1}
+    username: ${ACCOUNT_DB_USER:ACCOUNT}
+    password: ${ACCOUNT_DB_PASSWORD}          # no default: must come from the environment
+  jpa:
+    # Never keep a database connection open while the JSON response is being written.
+    open-in-view: false
+    hibernate:
+      # Flyway owns the schema. Hibernate only CHECKS that the tables match the entities.
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC      # read and write every timestamp as UTC, whatever the server's zone
+          batch_size: 50      # send inserts and updates to the database in groups of 50
+        order_inserts: true   # sort inserts by table so batching actually happens
+        type:
+          # Store Instant in TIMESTAMP(6) columns (holding UTC), not TIMESTAMP WITH TIME ZONE.
+          preferred_instant_jdbc_type: TIMESTAMP
+  flyway:
+    enabled: true             # run db/migration/V*.sql at start-up, before Hibernate validates
+
+  threads:
+    virtual:
+      # Each request runs on a cheap virtual thread: a thread waiting for the database no longer
+      # blocks one of a small pool of operating-system threads.
+      enabled: true
+
+server:
+  port: 8082
+
+ledgerpay:
+  accounts:
+    max-per-customer: 5
+    supported-currencies: USD,EUR,INR
+  security:
+    resource-server:
+      # where auth-service publishes the public key for verifying tokens
+      jwk-set-uri: ${AUTH_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+  instance:
+    prefer-ip-address: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        # "Ready" = can do its job: the database must be reachable.
+        # Liveness deliberately does NOT include them: a database outage must not make the
+        # orchestrator restart a healthy application in a loop.
+        readiness:
+          include: readinessState,db
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+---
+# Running from the IDE or scripts/run: show the SQL Hibernate sends. Never in containers.
+spring:
+  config:
+    activate:
+      on-profile: local
+  jpa:
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true

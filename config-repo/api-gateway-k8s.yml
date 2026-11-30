@@ -1,0 +1,12 @@
+# api-gateway on Kubernetes. Eureka is switched off there (application-k8s.yml), so the routes
+# cannot use "lb://name". Each target is the DNS name of the service's Kubernetes Service instead;
+# Kubernetes spreads the calls over the pods.
+
+ledgerpay:
+  gateway:
+    targets:
+      auth-service: http://auth-service:8081
+      account-service: http://account-service:8082
+      payment-service: http://payment-service:8083
+      notification-service: http://notification-service:8084
+      batch-service: http://batch-service:8085

@@ -1,0 +1,41 @@
+# Jenkins Configuration as Code (JCasC): the whole Jenkins set-up as a file in Git.
+# Throw the container and its volume away, start again, and Jenkins looks exactly the same.
+
+jenkins:
+  systemMessage: "LedgerPay CI - a local lab. Configured from ci/jenkins/casc.yaml; changes made in the UI are lost on restart."
+  # Builds run on the built-in node. Fine for a laptop; a real installation uses separate agents.
+  numExecutors: 1
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: "admin"
+          # from ci/jenkins/.env (gitignored); Jenkins does not start with an empty password
+          password: "${JENKINS_ADMIN_PASSWORD}"
+  authorizationStrategy:
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false
+
+jobs:
+  # Job DSL: creates the pipeline job. The pipeline itself is the Jenkinsfile in the repository.
+  - script: >
+      pipelineJob('ledgerpay') {
+        description('Build, test, package and (optionally) deploy LedgerPay. Defined by the Jenkinsfile in the repository.')
+        parameters {
+          booleanParam('DEPLOY', false, 'Also deploy to the local kind cluster and run the smoke test')
+        }
+        definition {
+          cpsScm {
+            scm {
+              git {
+                remote {
+                  url('${LEDGERPAY_REPO_URL}')
+                }
+                branch('${LEDGERPAY_BRANCH}')
+              }
+            }
+            scriptPath('Jenkinsfile')
+            lightweight(true)
+          }
+        }
+      }

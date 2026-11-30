@@ -1,0 +1,14 @@
+# Settings for every Spring test of notification-service (@ActiveProfiles("test")).
+NOTIFY_DB_PASSWORD: not-used-in-tests
+
+spring:
+  cloud:
+    config:
+      enabled: false
+eureka:
+  client:
+    enabled: false
+
+ledgerpay:
+  notifications:
+    initial-redelivery-delay: 100ms   # 100, 200, 400 ms instead of 1, 2, 4 s: fast dead-letter tests

@@ -1,0 +1,10 @@
+# Settings for every Spring test of account-service (@ActiveProfiles("test")).
+ACCOUNT_DB_PASSWORD: not-used-in-tests
+
+spring:
+  cloud:
+    config:
+      enabled: false
+eureka:
+  client:
+    enabled: false

@@ -1,0 +1,15 @@
+# auth-service. Its defaults are packaged in the jar (auth-service/src/main/resources/application.yml);
+# values here override them without rebuilding the image.
+
+info:
+  config:
+    file: auth-service.yml
+
+ledgerpay:
+  security:
+    token:
+      access-token-ttl: 15m     # how long a login is valid
+      service-token-ttl: 5m     # service-to-service tokens are deliberately short-lived
+    lockout:
+      max-failed-attempts: 5
+      lock-duration: 15m

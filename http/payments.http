@@ -1,0 +1,104 @@
+### LedgerPay - payment-service demo requests
+###
+### Run http/auth.http (requests 1, 4, 9) and http/accounts.http (requests 1, 2, 4) first:
+### this file uses {{token}}, {{adminToken}}, {{accountA}} and {{accountBNumber}} saved by them.
+
+### 1. Pay 250.00 from account A to account B -> 201, status COMPLETED
+POST {{paymentUrl}}/api/v1/payments
+Authorization: Bearer {{token}}
+Idempotency-Key: 33333333-3333-4333-8333-333333333333
+X-Correlation-Id: demo-payment-001
+Content-Type: application/json
+
+{
+  "sourceAccountId": "{{accountA}}",
+  "destinationAccountNumber": "{{accountBNumber}}",
+  "amount": "250.00",
+  "currency": "USD",
+  "description": "rent"
+}
+
+> {%
+    client.global.set("paymentId", response.body.id);
+%}
+
+### 2. The SAME request again -> 200, "Idempotent-Replayed: true", same payment id, no second transfer
+POST {{paymentUrl}}/api/v1/payments
+Authorization: Bearer {{token}}
+Idempotency-Key: 33333333-3333-4333-8333-333333333333
+Content-Type: application/json
+
+{
+  "sourceAccountId": "{{accountA}}",
+  "destinationAccountNumber": "{{accountBNumber}}",
+  "amount": "250.00",
+  "currency": "USD",
+  "description": "rent"
+}
+
+### 3. The same key with a DIFFERENT amount -> 422 IDEMPOTENCY_KEY_REUSED
+POST {{paymentUrl}}/api/v1/payments
+Authorization: Bearer {{token}}
+Idempotency-Key: 33333333-3333-4333-8333-333333333333
+Content-Type: application/json
+
+{
+  "sourceAccountId": "{{accountA}}",
+  "destinationAccountNumber": "{{accountBNumber}}",
+  "amount": "999.00",
+  "currency": "USD",
+  "description": "rent"
+}
+
+### 4. The payment
+GET {{paymentUrl}}/api/v1/payments/{{paymentId}}
+Authorization: Bearer {{token}}
+
+### 5. Ledger entries of account A: the deposit (CREDIT) and the payment (DEBIT)
+GET {{accountUrl}}/api/v1/accounts/{{accountA}}/transactions
+Authorization: Bearer {{token}}
+
+### 6. Limits: daily limit, used today, remaining
+GET {{paymentUrl}}/api/v1/payments/limits
+Authorization: Bearer {{token}}
+
+### 7. More than the single-transfer maximum (2000.00) -> 422 SINGLE_TRANSFER_LIMIT_EXCEEDED
+POST {{paymentUrl}}/api/v1/payments
+Authorization: Bearer {{token}}
+Idempotency-Key: 44444444-4444-4444-8444-444444444444
+Content-Type: application/json
+
+{
+  "sourceAccountId": "{{accountA}}",
+  "destinationAccountNumber": "{{accountBNumber}}",
+  "amount": "2500.00",
+  "currency": "USD",
+  "description": "too much at once"
+}
+
+### 8. More than the account holds -> 201 with status FAILED and failureCode INSUFFICIENT_FUNDS
+POST {{paymentUrl}}/api/v1/payments
+Authorization: Bearer {{token}}
+Idempotency-Key: 55555555-5555-4555-8555-555555555555
+Content-Type: application/json
+
+{
+  "sourceAccountId": "{{accountA}}",
+  "destinationAccountNumber": "{{accountBNumber}}",
+  "amount": "1900.00",
+  "currency": "USD",
+  "description": "more than the balance"
+}
+
+### 9. My payments, only the failed ones
+GET {{paymentUrl}}/api/v1/payments?status=FAILED
+Authorization: Bearer {{token}}
+
+### 10. Admin: state of the circuit breaker (call payment-service directly: port 8083)
+###     Stop account-service (docker stop ledgerpay-account-service), send a few payments, look again: OPEN
+GET http://localhost:8083/actuator/circuitbreakers
+Authorization: Bearer {{adminToken}}
+
+### 11. Admin: apply limits changed in config-repo/payment-service.yml without a restart
+POST http://localhost:8083/actuator/refresh
+Authorization: Bearer {{adminToken}}

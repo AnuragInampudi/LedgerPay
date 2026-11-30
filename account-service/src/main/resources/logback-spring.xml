@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- All logging rules live in platform-common, shared by every service. -->
+<configuration>
+    <include resource="com/ledgerpay/common/logging/logback-base.xml"/>
+</configuration>

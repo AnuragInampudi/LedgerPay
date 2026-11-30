@@ -1,0 +1,112 @@
+### LedgerPay - account-service demo requests
+###
+### Run http/auth.http first (requests 1 and 4): this file uses the {{token}} saved by "Login".
+### Environment "gateway" sends everything through the API gateway on port 8080;
+### "local" calls account-service directly on port 8082.
+
+### 1. Open a first account -> 201; its id is saved as accountA
+POST {{accountUrl}}/api/v1/accounts
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "type": "CHECKING",
+  "currency": "USD",
+  "nickname": "Everyday"
+}
+
+> {%
+    client.global.set("accountA", response.body.id);
+%}
+
+### 2. Open a second account -> 201; its NUMBER is saved (payments name the destination by number)
+POST {{accountUrl}}/api/v1/accounts
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "type": "SAVINGS",
+  "currency": "USD",
+  "nickname": "Savings"
+}
+
+> {%
+    client.global.set("accountB", response.body.id);
+    client.global.set("accountBNumber", response.body.accountNumber);
+%}
+
+### 3. My accounts (numbers are masked in the list)
+GET {{accountUrl}}/api/v1/accounts
+Authorization: Bearer {{token}}
+
+### 4. Deposit 1000.00 with an Idempotency-Key -> 201
+POST {{accountUrl}}/api/v1/accounts/{{accountA}}/deposits
+Authorization: Bearer {{token}}
+Idempotency-Key: 11111111-1111-4111-8111-111111111111
+Content-Type: application/json
+
+{
+  "amount": "1000.00",
+  "currency": "USD"
+}
+
+### 5. The SAME request again -> 200, header "Idempotent-Replayed: true", balance still 1000.00
+POST {{accountUrl}}/api/v1/accounts/{{accountA}}/deposits
+Authorization: Bearer {{token}}
+Idempotency-Key: 11111111-1111-4111-8111-111111111111
+Content-Type: application/json
+
+{
+  "amount": "1000.00",
+  "currency": "USD"
+}
+
+### 6. Balance -> 1000.00
+GET {{accountUrl}}/api/v1/accounts/{{accountA}}
+Authorization: Bearer {{token}}
+
+### 7. An amount with three decimals -> 400 VALIDATION_FAILED
+POST {{accountUrl}}/api/v1/accounts/{{accountA}}/deposits
+Authorization: Bearer {{token}}
+Idempotency-Key: 22222222-2222-4222-8222-222222222222
+Content-Type: application/json
+
+{
+  "amount": "10.005",
+  "currency": "USD"
+}
+
+### 8. Ledger entries of the account, newest first
+GET {{accountUrl}}/api/v1/accounts/{{accountA}}/transactions?page=0&size=20
+Authorization: Bearer {{token}}
+
+### 9. Somebody else's account (a random id) -> 404, the same answer as "does not exist"
+GET {{accountUrl}}/api/v1/accounts/00000000-0000-0000-0000-000000000001
+Authorization: Bearer {{token}}
+
+### 10. A customer calling an internal endpoint: through the gateway 404, directly 403
+POST {{accountUrl}}/internal/v1/transfers
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{}
+
+### 11. Admin: read the account (the ETag header is its version). Needs {{adminToken}} from auth.http request 9.
+GET {{accountUrl}}/api/v1/admin/accounts/{{accountB}}
+Authorization: Bearer {{adminToken}}
+
+### 12. Admin: freeze it. If-Match must be the current version (0 for a fresh account).
+###     Run it twice: the second time the version is stale -> 409 CONCURRENT_MODIFICATION
+PATCH {{accountUrl}}/api/v1/admin/accounts/{{accountB}}/status
+Authorization: Bearer {{adminToken}}
+If-Match: "0"
+Content-Type: application/json
+
+{
+  "status": "FROZEN",
+  "reason": "demo"
+}
+
+### 13. Admin: audit trail of the first account
+GET {{accountUrl}}/api/v1/admin/accounts/{{accountA}}/audit
+Authorization: Bearer {{adminToken}}

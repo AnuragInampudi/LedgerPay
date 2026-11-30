@@ -1,0 +1,43 @@
+spring:
+  application:
+    name: config-server
+  profiles:
+    # "native" = read configuration from a plain folder instead of a Git repository.
+    # "include" adds it on top of whatever profile is active (local, docker, k8s).
+    include: native
+  cloud:
+    config:
+      server:
+        native:
+          # Run from the module folder (IDE / mvnw -pl config-server): ../config-repo
+          # In Docker the folder is mounted and CONFIG_REPO_LOCATION points at it.
+          search-locations: ${CONFIG_REPO_LOCATION:file:../config-repo}
+  security:
+    user:
+      # No defaults on purpose: the server refuses to start without credentials.
+      name: ${CONFIG_SERVER_USER}
+      password: ${CONFIG_SERVER_PASSWORD}
+
+server:
+  port: 8888
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true   # exposes /actuator/health/liveness and /readiness for Docker and k8s
+
+---
+# Inside a container: one JSON object per log line (Elastic Common Schema).
+spring:
+  config:
+    activate:
+      on-profile: docker | k8s
+logging:
+  structured:
+    format:
+      console: ecs

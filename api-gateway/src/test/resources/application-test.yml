@@ -1,0 +1,13 @@
+# Settings for the gateway tests (@ActiveProfiles("test")).
+spring:
+  cloud:
+    config:
+      enabled: false      # no Config Server during tests
+eureka:
+  client:
+    enabled: false        # no registry: the test points every route at a WireMock server by URL
+
+ledgerpay:
+  gateway:
+    circuit-breaker:
+      timeout: 1s         # so the "slow backend" test does not have to wait 10 seconds

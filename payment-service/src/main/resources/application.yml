@@ -1,0 +1,133 @@
+spring:
+  application:
+    name: payment-service
+  config:
+    # More configuration may come from the Config Server (config-repo/payment-service.yml).
+    import: optional:configserver:${CONFIG_SERVER_URL:http://localhost:8888}
+  cloud:
+    config:
+      username: ${CONFIG_SERVER_USER:}
+      password: ${CONFIG_SERVER_PASSWORD:}
+
+  datasource:
+    # "//host:port/service" is Oracle's thin-driver URL; FREEPDB1 is the pluggable database.
+    url: jdbc:oracle:thin:@//${ORACLE_HOST:localhost}:${ORACLE_PORT:1521}/${ORACLE_SERVICE:FREEPDB1}
+    username: ${PAYMENT_DB_USER:PAYMENT}
+    password: ${PAYMENT_DB_PASSWORD}          # no default: must come from the environment
+  jpa:
+    # Never keep a database connection open while the JSON response is being written.
+    open-in-view: false
+    hibernate:
+      # Flyway owns the schema. Hibernate only CHECKS that the tables match the entities.
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC      # read and write every timestamp as UTC, whatever the server's zone
+          batch_size: 50      # send inserts and updates to the database in groups of 50
+        order_inserts: true   # sort inserts by table so batching actually happens
+        type:
+          # Store Instant in TIMESTAMP(6) columns (holding UTC), not TIMESTAMP WITH TIME ZONE.
+          preferred_instant_jdbc_type: TIMESTAMP
+  flyway:
+    enabled: true             # run db/migration/V*.sql at start-up, before Hibernate validates
+
+  activemq:
+    broker-url: tcp://${ACTIVEMQ_HOST:localhost}:${ACTIVEMQ_PORT:61616}
+    user: ${ACTIVEMQ_USER:}
+    password: ${ACTIVEMQ_PASSWORD:}
+
+  threads:
+    virtual:
+      # Each request runs on a cheap virtual thread: a thread waiting for the database no longer
+      # blocks one of a small pool of operating-system threads.
+      enabled: true
+
+server:
+  port: 8083
+
+ledgerpay:
+  limits:
+    # Defaults. The Config Server (config-repo/payment-service.yml) overrides them, and they can
+    # be changed at runtime with POST /actuator/refresh.
+    daily-amount: "5000.00"
+    single-transfer-max: "2000.00"
+  payments:
+    verification:
+      first-check-delay: 30s
+      max-attempts: 5
+      retry-transfer-after: 2m
+      job-interval: 30s
+    idempotency:
+      time-to-live: 24h
+      cleanup-interval: 1h
+  clients:
+    service-client:
+      client-id: payment-service
+      client-secret: ${PAYMENT_SERVICE_CLIENT_SECRET}   # no default: must come from the environment
+    # Leave the URLs empty to find the services through Eureka. Set them where there is no
+    # Eureka (Kubernetes, tests).
+    account-service:
+      url: ${ACCOUNT_SERVICE_URL:}
+    auth-service:
+      url: ${AUTH_SERVICE_URL:}
+  resilience:
+    account-service:
+      retry-max-attempts: 3
+      retry-initial-wait: 200ms
+      circuit-sliding-window-size: 20
+      circuit-failure-rate-percent: 50
+      circuit-open-duration: 10s
+      circuit-half-open-calls: 3
+      bulkhead-max-concurrent: 20
+  outbox:
+    batch-size: 50
+    max-attempts: 10
+    poll-interval: 1s
+  security:
+    resource-server:
+      jwk-set-uri: ${AUTH_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
+
+spring.cloud.openfeign.client.config.default:
+  # HTTP timeouts of every Feign call: give up connecting after 1 s, give up waiting for the answer after 2 s
+  connect-timeout: 1000
+  read-timeout: 2000
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+  instance:
+    prefer-ip-address: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,refresh,circuitbreakers
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        # "Ready" = can do its job: the database and the broker must be reachable.
+        # Liveness deliberately does NOT include them: a database outage must not make the
+        # orchestrator restart a healthy application in a loop.
+        readiness:
+          include: readinessState,db,jms
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+---
+# Running from the IDE or scripts/run: show the SQL Hibernate sends. Never in containers.
+spring:
+  config:
+    activate:
+      on-profile: local
+  jpa:
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true

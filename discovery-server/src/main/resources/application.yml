@@ -1,0 +1,54 @@
+spring:
+  application:
+    name: discovery-server
+  config:
+    # Ask the Config Server for more configuration (config-repo/discovery-server.yml).
+    # "optional:" = start anyway if the Config Server cannot be reached.
+    import: optional:configserver:${CONFIG_SERVER_URL:http://localhost:8888}
+  cloud:
+    config:
+      username: ${CONFIG_SERVER_USER:}
+      password: ${CONFIG_SERVER_PASSWORD:}
+
+server:
+  port: 8761
+
+eureka:
+  client:
+    # This IS the registry: it does not register with itself and has no other registry to read from.
+    register-with-eureka: false
+    fetch-registry: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true   # exposes /actuator/health/liveness and /readiness for Docker and k8s
+
+---
+# Local development only.
+# Self-preservation: when many heartbeats go missing at once, Eureka assumes a NETWORK problem and
+# stops removing instances. Good in production; on a laptop, where services are stopped all the
+# time, it just leaves dead instances in the list. So it is switched off locally.
+spring:
+  config:
+    activate:
+      on-profile: local
+eureka:
+  server:
+    enable-self-preservation: false
+
+---
+# Inside a container: one JSON object per log line (Elastic Common Schema).
+spring:
+  config:
+    activate:
+      on-profile: docker | k8s
+logging:
+  structured:
+    format:
+      console: ecs

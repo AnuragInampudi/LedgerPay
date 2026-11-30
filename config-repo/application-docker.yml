@@ -1,0 +1,12 @@
+# Added for every service started with the "docker" profile (Docker Compose).
+# Inside the Compose network, containers reach each other by service name, not localhost.
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://discovery-server:8761/eureka}
+
+logging:
+  structured:
+    format:
+      console: ecs   # one JSON object per log line

@@ -1,0 +1,55 @@
+# Jenkins and a local image registry for the LedgerPay lab.
+#
+#   Start:   scripts/jenkins-up.sh   (or .ps1)     -> http://localhost:8090, user "admin"
+#   Stop:    docker compose -f ci/jenkins/docker-compose.jenkins.yml down
+#
+# SECURITY - read this before copying the idea elsewhere:
+# The host's Docker socket is mounted into the Jenkins container. Whoever can run a build can
+# therefore start any container on this machine, including one that mounts the whole disk: it
+# is equivalent to administrator access to the host. That is acceptable for a lab on your own
+# laptop, bound to 127.0.0.1. It is NOT acceptable for a shared or production Jenkins; there,
+# builds run on throw-away agents (Kubernetes pods, VMs) or with rootless tools such as Kaniko.
+
+name: ledgerpay-ci
+
+services:
+  jenkins:
+    build:
+      context: .
+    image: ledgerpay/jenkins:local
+    container_name: ledgerpay-jenkins
+    environment:
+      JENKINS_ADMIN_PASSWORD: ${JENKINS_ADMIN_PASSWORD:?set JENKINS_ADMIN_PASSWORD in ci/jenkins/.env}
+      # Jenkins polls this repository. A public repository needs no credentials.
+      LEDGERPAY_REPO_URL: ${LEDGERPAY_REPO_URL:-https://github.com/anurag-gr/ledgerpay.git}
+      LEDGERPAY_BRANCH: ${LEDGERPAY_BRANCH:-main}
+      # Testcontainers runs inside this container but starts its containers on the HOST's Docker.
+      # Their published ports are therefore reached through the host, not through "localhost".
+      TESTCONTAINERS_HOST_OVERRIDE: host.docker.internal
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # The socket belongs to root (group 0) inside the container; this lets the jenkins user use it.
+    group_add:
+      - "0"
+    ports:
+      - "127.0.0.1:8090:8080"   # 8080 on the host is the API gateway
+    volumes:
+      - jenkins-home:/var/jenkins_home          # jobs, build history and the Maven cache (~/.m2)
+      - /var/run/docker.sock:/var/run/docker.sock
+    mem_limit: 4g
+    restart: unless-stopped
+
+  # Where the pipeline pushes images. In Phase 11 the kind cluster pulls from it.
+  registry:
+    image: registry:2
+    container_name: kind-registry
+    ports:
+      - "127.0.0.1:5001:5000"
+    volumes:
+      - registry-data:/var/lib/registry
+    mem_limit: 128m
+    restart: unless-stopped
+
+volumes:
+  jenkins-home:
+  registry-data:

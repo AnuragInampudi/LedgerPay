@@ -1,0 +1,10 @@
+# account-service. Its defaults are packaged in the jar; values here override them.
+
+info:
+  config:
+    file: account-service.yml
+
+ledgerpay:
+  accounts:
+    max-per-customer: 5
+    supported-currencies: USD,EUR,INR

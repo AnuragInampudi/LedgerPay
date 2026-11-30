@@ -1,0 +1,111 @@
+### LedgerPay - auth-service demo requests
+###
+### Open this file in IntelliJ IDEA (built in) or VS Code (extension "REST Client") and click
+### "Run" next to a request. Run them top to bottom: later requests use the token saved by "Login".
+###
+### Environment: "local" calls auth-service directly (port 8081); "gateway" goes through the API
+### gateway (port 8080), where request 12 answers 404 on purpose. Secrets such as the admin password are
+### read from http-client.private.env.json, which is gitignored - copy the .example file and
+### fill in the values from infra/.env.
+###
+### The password below belongs to a demo user that THIS file creates. It is sample data, not a secret.
+
+@email = sai.demo@example.com
+@password = CorrectHorse9Battery
+
+### 1. Register a new customer -> 201 with userId
+POST {{authUrl}}/api/v1/auth/register
+Content-Type: application/json
+X-Correlation-Id: demo-register-001
+
+{
+  "email": "{{email}}",
+  "password": "{{password}}",
+  "fullName": "Sai Demo"
+}
+
+### 2. Register again with the same e-mail -> 409 EMAIL_ALREADY_REGISTERED (ProblemDetail)
+POST {{authUrl}}/api/v1/auth/register
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "{{password}}",
+  "fullName": "Sai Demo"
+}
+
+### 3. Register with a weak password -> 400 VALIDATION_FAILED, fieldErrors says what is missing
+POST {{authUrl}}/api/v1/auth/register
+Content-Type: application/json
+
+{
+  "email": "weak@example.com",
+  "password": "alllowercase",
+  "fullName": "Weak Password"
+}
+
+### 4. Login -> 200 with accessToken (saved for the next requests)
+POST {{authUrl}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "{{password}}"
+}
+
+> {%
+    client.global.set("token", response.body.accessToken);
+%}
+
+### 5. Who am I? -> 200 with userId, email, fullName, roles
+###    Paste the token into a JWT decoder to see the claims: sub, email, roles, iss, aud, exp.
+GET {{authUrl}}/api/v1/auth/me
+Authorization: Bearer {{token}}
+
+### 6. Same request without a token -> 401 UNAUTHENTICATED (ProblemDetail)
+GET {{authUrl}}/api/v1/auth/me
+
+### 7. Login with a wrong password -> 401. Run it 5 times: the 6th login (even with the right
+###    password) answers 423 ACCOUNT_LOCKED for 15 minutes.
+POST {{authUrl}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "Wrong-Password-123"
+}
+
+### 8. The public key that other services use to verify tokens (JWKS)
+GET {{authUrl}}/.well-known/jwks.json
+
+### 9. Admin login (password from http-client.private.env.json) -> token saved as adminToken
+POST {{authUrl}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "email": "admin@ledgerpay.dev",
+  "password": "{{adminPassword}}"
+}
+
+> {%
+    client.global.set("adminToken", response.body.accessToken);
+%}
+
+### 10. Admin unlocks a user -> 204. Replace the UUID with the userId from request 1 or 5.
+POST {{authUrl}}/api/v1/admin/users/00000000-0000-0000-0000-000000000000/unlock
+Authorization: Bearer {{adminToken}}
+
+### 11. The same call with the customer's token -> 403 ACCESS_DENIED
+POST {{authUrl}}/api/v1/admin/users/00000000-0000-0000-0000-000000000000/unlock
+Authorization: Bearer {{token}}
+
+### 12. Service-to-service token: payment-service presents its client id and secret (HTTP Basic)
+###     -> 200 with a 5-minute token whose "scope" claim is "internal"
+POST {{authUrl}}/api/v1/auth/service-token
+Authorization: Basic payment-service {{paymentServiceClientSecret}}
+
+### 13. Health and OpenAPI
+GET {{authUrl}}/actuator/health
+
+###
+GET {{authUrl}}/v3/api-docs

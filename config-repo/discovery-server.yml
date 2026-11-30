@@ -1,0 +1,10 @@
+# discovery-server (Eureka). It is also the first Config Server client of the project.
+
+info:
+  config:
+    file: discovery-server.yml
+
+eureka:
+  server:
+    # how often the server removes instances whose heartbeats stopped (default 60 s)
+    eviction-interval-timer-in-ms: 15000

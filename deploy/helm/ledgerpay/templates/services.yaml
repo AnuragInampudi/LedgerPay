@@ -1,0 +1,151 @@
+{{- /*
+  The generic service template: ONE description of "a LedgerPay service on Kubernetes", rendered
+  once for every entry of .Values.services. Adding a service is a few lines in values.yaml.
+
+  Inside "range" the dot is the current service; "$" is still the root (for $.Values, $.Release).
+*/ -}}
+{{- range .Values.services }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .name }}
+  labels:
+    app.kubernetes.io/name: {{ .name }}
+    app.kubernetes.io/part-of: ledgerpay
+    app.kubernetes.io/managed-by: {{ $.Release.Service }}
+spec:
+  replicas: {{ .replicas | default 1 }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .name }}
+        app.kubernetes.io/part-of: ledgerpay
+    spec:
+      # Kubernetes would otherwise add variables such as ORACLE_PORT=tcp://10.96.0.12:1521 for every
+      # Service in the namespace. The applications read ORACLE_PORT, ACTIVEMQ_PORT and MAIL_PORT
+      # as plain port numbers, so those generated variables would break their connection URLs.
+      enableServiceLinks: false
+      {{- if .waitFor }}
+      # Init containers run to completion before the application container starts. This one waits
+      # until every dependency accepts a connection. A Service only has endpoints while its pod is
+      # READY, so "the port answers" means "the dependency is ready", not just "it has started".
+      # Without it a service would start before the Config Server and run with half its configuration.
+      initContainers:
+        - name: wait-for-dependencies
+          image: "{{ $.Values.image.registry }}/{{ .name }}:{{ $.Values.image.tag }}"
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          command:
+            - bash
+            - -c
+            - |
+              for address in {{ join " " .waitFor }}; do
+                host="${address%%:*}"; port="${address##*:}"
+                until (exec 3<>"/dev/tcp/${host}/${port}") 2>/dev/null; do
+                  echo "waiting for ${address}"; sleep 3
+                done
+                echo "${address} is ready"
+              done
+          resources:
+            requests:
+              memory: 16Mi
+              cpu: 10m
+            limits:
+              memory: 64Mi
+      {{- end }}
+      containers:
+        - name: {{ .name }}
+          image: "{{ $.Values.image.registry }}/{{ .name }}:{{ $.Values.image.tag }}"
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .port }}
+          # Every key of the Secret becomes an environment variable (passwords, user names).
+          envFrom:
+            - secretRef:
+                name: {{ $.Values.secretName }}
+          env:
+            {{- range $key, $value := $.Values.common.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- range $key, $value := .env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+          # Three probes, three questions:
+          #   startup    has it finished starting?   (the other two wait for this one)
+          #   liveness   is it stuck?                -> no: restart the container
+          #   readiness  can it take requests now?   -> no: take it out of the Service, do NOT restart
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 5
+            failureThreshold: {{ $.Values.common.startupFailureThreshold }}
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 3
+          resources:
+            {{- toYaml $.Values.common.resources | nindent 12 }}
+          {{- if or .mountConfigRepo .mountJwtKeys }}
+          volumeMounts:
+            {{- if .mountConfigRepo }}
+            - name: config-repo
+              mountPath: /config-repo
+              readOnly: true
+            {{- end }}
+            {{- if .mountJwtKeys }}
+            - name: jwt-keys
+              mountPath: /keys
+              readOnly: true
+            {{- end }}
+          {{- end }}
+      {{- if or .mountConfigRepo .mountJwtKeys }}
+      volumes:
+        {{- if .mountConfigRepo }}
+        - name: config-repo
+          configMap:
+            name: {{ $.Values.configRepoConfigMap }}
+        {{- end }}
+        {{- if .mountJwtKeys }}
+        # The private signing key exists in exactly one pod: auth-service.
+        - name: jwt-keys
+          secret:
+            secretName: {{ $.Values.jwtKeysSecretName }}
+        {{- end }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .name }}
+  labels:
+    app.kubernetes.io/name: {{ .name }}
+    app.kubernetes.io/part-of: ledgerpay
+spec:
+  # ClusterIP = reachable only inside the cluster, under the DNS name "{{ .name }}".
+  # NodePort  = additionally opened on every node, for access from outside (only the gateway).
+  type: {{ if .nodePort }}NodePort{{ else }}ClusterIP{{ end }}
+  selector:
+    app.kubernetes.io/name: {{ .name }}
+  ports:
+    - name: http
+      port: {{ .port }}
+      targetPort: http
+      {{- if .nodePort }}
+      nodePort: {{ .nodePort }}
+      {{- end }}
+{{- end }}

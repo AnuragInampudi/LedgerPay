@@ -1,0 +1,12 @@
+# notification-service. Its defaults are packaged in the jar; values here override them.
+
+info:
+  config:
+    file: notification-service.yml
+
+ledgerpay:
+  notifications:
+    # How often the broker hands a failing message back before it moves it to DLQ.<queue>,
+    # and how long it waits before the first retry (the wait doubles each time).
+    max-redeliveries: 3
+    initial-redelivery-delay: 1s

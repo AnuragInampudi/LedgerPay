@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.ledgerpay</groupId>
+        <artifactId>ledgerpay-parent</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>platform-common</artifactId>
+    <name>LedgerPay :: platform-common</name>
+    <description>Shared building blocks: Money, error handling, correlation IDs, masking, security helpers.</description>
+
+    <!-- Library module: a plain jar, NOT a Spring Boot executable, so no spring-boot-maven-plugin. -->
+
+    <properties>
+        <!-- Phase 1 DoD: this library must be covered at 90 %, not just 80 %. -->
+        <jacoco.minimum.line>0.90</jacoco.minimum.line>
+    </properties>
+
+    <dependencies>
+        <!-- Spring MVC: filters, @RestControllerAdvice, ProblemDetail. Also brings Jackson 3. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+        <!-- Bean Validation (jakarta.validation): ConstraintViolationException in the error handler. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+        <!-- Jwt, JwtAuthenticationToken, AccessDeniedException: every service using this library is a resource server. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-oauth2-resource-server</artifactId>
+        </dependency>
+        <!-- Only for OptimisticLockingFailureException (org.springframework.dao), mapped to HTTP 409. -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-tx</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <!-- Same execution id as in the parent, so this configuration is merged into it. -->
+                        <id>check</id>
+                        <configuration>
+                            <!--
+                                The parent gate only looks at **/domain/** and **/service/** packages.
+                                A library has neither, so here the gate covers every class.
+                                combine.self="override" replaces the parent's list instead of adding to it.
+                            -->
+                            <includes combine.self="override">
+                                <include>com/ledgerpay/**</include>
+                            </includes>
+                            <excludes combine.self="override"/>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

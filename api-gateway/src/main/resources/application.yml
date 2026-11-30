@@ -1,0 +1,170 @@
+spring:
+  application:
+    name: api-gateway
+  config:
+    import: optional:configserver:${CONFIG_SERVER_URL:http://localhost:8888}
+  cloud:
+    config:
+      username: ${CONFIG_SERVER_USER:}
+      password: ${CONFIG_SERVER_PASSWORD:}
+
+    gateway:
+      server:
+        webmvc:
+          # A route = "requests that match these PREDICATES go to this URI, through these FILTERS".
+          # Routes are tried from top to bottom; the first one whose predicates match wins.
+          routes:
+            - id: auth-service
+              uri: ${ledgerpay.gateway.targets.auth-service}
+              predicates:
+                # An allowlist of exact paths, not /api/v1/auth/**: a wildcard would also expose
+                # /api/v1/auth/service-token, and any endpoint added to auth-service later.
+                - Path=/api/v1/auth/register,/api/v1/auth/login,/api/v1/auth/me,/api/v1/admin/users/**,/.well-known/jwks.json
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    id: auth-service
+                    fallbackUri: forward:/fallback/auth-service
+
+            - id: account-service
+              uri: ${ledgerpay.gateway.targets.account-service}
+              predicates:
+                - Path=/api/v1/accounts/**,/api/v1/admin/accounts/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    id: account-service
+                    fallbackUri: forward:/fallback/account-service
+
+            - id: payment-service
+              uri: ${ledgerpay.gateway.targets.payment-service}
+              predicates:
+                - Path=/api/v1/payments/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    id: payment-service
+                    fallbackUri: forward:/fallback/payment-service
+
+            - id: notification-service
+              uri: ${ledgerpay.gateway.targets.notification-service}
+              predicates:
+                - Path=/api/v1/notifications/**,/api/v1/admin/notifications/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    id: notification-service
+                    fallbackUri: forward:/fallback/notification-service
+
+            - id: batch-service
+              uri: ${ledgerpay.gateway.targets.batch-service}
+              predicates:
+                - Path=/api/v1/admin/jobs/**,/api/v1/admin/recon/**
+              filters:
+                - name: CircuitBreaker
+                  args:
+                    id: batch-service
+                    fallbackUri: forward:/fallback/batch-service
+
+            # OpenAPI documents of the services, for the aggregated Swagger UI:
+            #   /docs/auth-service/v3/api-docs  ->  auth-service /v3/api-docs   (StripPrefix removes 2 path segments)
+            - id: auth-service-docs
+              uri: ${ledgerpay.gateway.targets.auth-service}
+              predicates:
+                - Path=/docs/auth-service/**
+              filters:
+                - StripPrefix=2
+
+            - id: account-service-docs
+              uri: ${ledgerpay.gateway.targets.account-service}
+              predicates:
+                - Path=/docs/account-service/**
+              filters:
+                - StripPrefix=2
+
+            - id: payment-service-docs
+              uri: ${ledgerpay.gateway.targets.payment-service}
+              predicates:
+                - Path=/docs/payment-service/**
+              filters:
+                - StripPrefix=2
+
+            - id: notification-service-docs
+              uri: ${ledgerpay.gateway.targets.notification-service}
+              predicates:
+                - Path=/docs/notification-service/**
+              filters:
+                - StripPrefix=2
+
+            - id: batch-service-docs
+              uri: ${ledgerpay.gateway.targets.batch-service}
+              predicates:
+                - Path=/docs/batch-service/**
+              filters:
+                - StripPrefix=2
+
+  threads:
+    virtual:
+      enabled: true
+
+server:
+  port: 8080
+
+ledgerpay:
+  gateway:
+    # Where each route sends its requests. "lb://name" = ask Eureka for the instances of that
+    # service and let the client-side load balancer pick one. The k8s profile (config-repo)
+    # replaces these with plain URLs, because Kubernetes does the discovery there.
+    targets:
+      auth-service: lb://auth-service
+      account-service: lb://account-service
+      payment-service: lb://payment-service
+      notification-service: lb://notification-service
+      batch-service: lb://batch-service
+    cors:
+      allowed-origins: http://localhost:3000
+    circuit-breaker:
+      sliding-window-size: 20           # judge the last 20 calls
+      failure-rate-threshold: 50        # open when 50 % of them failed
+      wait-duration-in-open-state: 10s  # stay open (fail fast) for 10 s, then probe
+      permitted-calls-in-half-open-state: 3
+      timeout: 10s                      # a backend that takes longer than this counts as failed
+  security:
+    resource-server:
+      # The gateway verifies tokens itself (defence in depth); the services verify them again.
+      jwk-set-uri: ${AUTH_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+  instance:
+    prefer-ip-address: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+springdoc:
+  api-docs:
+    enabled: false          # the gateway has no API of its own to document
+  swagger-ui:
+    path: /swagger-ui.html
+    # one dropdown entry per service; more are added as the services gain OpenAPI documents
+    urls:
+      - name: auth-service
+        url: /docs/auth-service/v3/api-docs
+      - name: account-service
+        url: /docs/account-service/v3/api-docs
+      - name: payment-service
+        url: /docs/payment-service/v3/api-docs
+      - name: notification-service
+        url: /docs/notification-service/v3/api-docs
+      - name: batch-service
+        url: /docs/batch-service/v3/api-docs

@@ -1,0 +1,25 @@
+# payment-service. Its defaults are packaged in the jar; values here override them.
+
+info:
+  config:
+    file: payment-service.yml
+
+ledgerpay:
+  limits:
+    # Outgoing limits per customer and currency. Quoted, so they stay exact decimal text.
+    #
+    # These two values can be changed WHILE THE SERVICE RUNS:
+    #   1. edit and save this file (the Config Server reads it fresh on every request)
+    #   2. POST /actuator/refresh on payment-service with an administrator token
+    # The next payment is checked against the new limit. No restart.
+    daily-amount: "5000.00"
+    single-transfer-max: "2000.00"
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # The shared application.yml exposes only health and info, and values from the Config Server
+        # override the ones packaged in the jar. So the two extra endpoints of this service must be
+        # named here: refresh (apply changed limits) and circuitbreakers (state of the breaker).
+        include: health,info,refresh,circuitbreakers

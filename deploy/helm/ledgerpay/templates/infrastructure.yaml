@@ -1,0 +1,249 @@
+{{- /* Development-only infrastructure: Oracle, ActiveMQ, Mailpit. Each behind an "enabled" flag. */ -}}
+{{- if .Values.oracle.enabled }}
+---
+# A StatefulSet, not a Deployment: a database needs a stable name and its OWN disk that
+# survives restarts. volumeClaimTemplates creates that disk (a PersistentVolumeClaim) for the pod.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: oracle
+  labels:
+    app.kubernetes.io/name: oracle
+    app.kubernetes.io/part-of: ledgerpay-infra
+spec:
+  serviceName: oracle
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: oracle
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: oracle
+        app.kubernetes.io/part-of: ledgerpay-infra
+    spec:
+      # The image runs as user "oracle" (UID 54321); this makes the mounted disk writable for it.
+      securityContext:
+        fsGroup: 54321
+      # This image carries a ready-made database in /opt/oracle/oradata. Docker copies the content
+      # of an image directory into a NEW named volume by itself; Kubernetes does not - it mounts
+      # the empty disk over the directory and the database files are gone. So: copy them once.
+      initContainers:
+        - name: seed-database-files
+          image: {{ .Values.oracle.image }}
+          command:
+            - sh
+            - -c
+            - |
+              if [ -d /data/FREE ]; then
+                echo "database files already on the volume"
+              else
+                echo "empty volume: copying the database files from the image"
+                cp -a /opt/oracle/oradata/. /data/
+              fi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      containers:
+        - name: oracle
+          image: {{ .Values.oracle.image }}
+          ports:
+            - name: sqlnet
+              containerPort: 1521
+          # ORACLE_PASSWORD and the five *_DB_PASSWORD values the init script needs
+          envFrom:
+            - secretRef:
+                name: {{ .Values.secretName }}
+          # The check runs sqlplus, which needs a few seconds. The default probe timeout is 1 second;
+          # a probe that times out is killed, so both probes get a realistic timeout.
+          # The first start prepares the database and runs the init script: allow up to 10 minutes.
+          startupProbe:
+            exec:
+              command: ["healthcheck.sh"]
+            periodSeconds: 10
+            timeoutSeconds: 30
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: ["healthcheck.sh"]
+            periodSeconds: 10
+            timeoutSeconds: 30
+          resources:
+            {{- toYaml .Values.oracle.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /opt/oracle/oradata
+            - name: init
+              mountPath: /container-entrypoint-initdb.d
+              readOnly: true
+      volumes:
+        - name: init
+          configMap:
+            name: {{ .Values.oracle.initScriptConfigMap }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ .Values.oracle.storage }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: oracle
+  labels:
+    app.kubernetes.io/name: oracle
+spec:
+  selector:
+    app.kubernetes.io/name: oracle
+  ports:
+    - name: sqlnet
+      port: 1521
+      targetPort: sqlnet
+{{- end }}
+{{- if .Values.activemq.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: activemq
+  labels:
+    app.kubernetes.io/name: activemq
+    app.kubernetes.io/part-of: ledgerpay-infra
+spec:
+  replicas: 1
+  # A broker with a file store must never run twice on the same data: stop the old pod first.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: activemq
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: activemq
+        app.kubernetes.io/part-of: ledgerpay-infra
+    spec:
+      containers:
+        - name: activemq
+          image: {{ .Values.activemq.image }}
+          ports:
+            - name: openwire
+              containerPort: 61616
+          env:
+            # resolved by the placeholders in activemq.xml; the values come from the Secret
+            - name: LEDGERPAY_BROKER_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretName }}
+                  key: ACTIVEMQ_USER
+            - name: LEDGERPAY_BROKER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretName }}
+                  key: ACTIVEMQ_PASSWORD
+            - name: ACTIVEMQ_WEB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretName }}
+                  key: ACTIVEMQ_WEB_USER
+            - name: ACTIVEMQ_WEB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretName }}
+                  key: ACTIVEMQ_WEB_PASSWORD
+            - name: ACTIVEMQ_OPTS
+              value: >-
+                -Xms64M -Xmx384M
+                -Djava.util.logging.config.file=logging.properties
+                -Djava.security.auth.login.config=/opt/apache-activemq/conf/login.config
+                -Djetty.host=0.0.0.0
+          readinessProbe:
+            tcpSocket:
+              port: openwire
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.activemq.resources | nindent 12 }}
+          volumeMounts:
+            # subPath mounts the single file and leaves the rest of the conf directory alone
+            - name: config
+              mountPath: /opt/apache-activemq/conf/activemq.xml
+              subPath: activemq.xml
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ .Values.activemq.configMap }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: activemq
+  labels:
+    app.kubernetes.io/name: activemq
+spec:
+  selector:
+    app.kubernetes.io/name: activemq
+  ports:
+    - name: openwire
+      port: 61616
+      targetPort: openwire
+{{- end }}
+{{- if .Values.mailpit.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mailpit
+  labels:
+    app.kubernetes.io/name: mailpit
+    app.kubernetes.io/part-of: ledgerpay-infra
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mailpit
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mailpit
+        app.kubernetes.io/part-of: ledgerpay-infra
+    spec:
+      containers:
+        - name: mailpit
+          image: {{ .Values.mailpit.image }}
+          ports:
+            - name: smtp
+              containerPort: 1025
+            - name: http
+              containerPort: 8025
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.mailpit.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mailpit
+  labels:
+    app.kubernetes.io/name: mailpit
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: mailpit
+  ports:
+    - name: smtp
+      port: 1025
+      targetPort: smtp
+    - name: http
+      port: 8025
+      targetPort: http
+      nodePort: {{ .Values.mailpit.nodePort }}
+{{- end }}

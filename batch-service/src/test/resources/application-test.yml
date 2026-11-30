@@ -1,0 +1,23 @@
+# Settings for every Spring test of batch-service (@ActiveProfiles("test")).
+BATCH_DB_PASSWORD: not-used-in-tests
+
+spring:
+  cloud:
+    config:
+      enabled: false
+  flyway:
+    # the service's own migrations + the test-only copy of the ledger tables
+    locations: classpath:db/migration,classpath:db/testdata
+eureka:
+  client:
+    enabled: false
+
+ledgerpay:
+  batch:
+    # The test database has one user ("TEST"); the ledger tables live in its schema.
+    ledger-schema: TEST
+    output-dir: target/batch-output
+    reconciliation-chunk: 2     # tiny chunks, so a handful of accounts already spans several
+    statement-chunk: 2
+    scheduling:
+      enabled: false            # tests start the jobs themselves

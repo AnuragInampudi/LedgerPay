@@ -1,0 +1,143 @@
+# Values of the LedgerPay chart. Everything that differs between environments is here; the
+# templates contain no names or numbers of their own.
+#
+# Override on the command line, for example:
+#   helm upgrade --install ledgerpay deploy/helm/ledgerpay --set image.tag=e079602
+
+image:
+  registry: localhost:5001/ledgerpay   # the local registry the kind cluster is wired to
+  tag: local                           # the pipeline sets this to the short commit hash
+  pullPolicy: IfNotPresent
+
+# Objects that are NOT part of the chart, because they hold secrets or files from outside it.
+# scripts/k8s-deploy creates them from infra/.env, infra/keys and config-repo before Helm runs.
+secretName: ledgerpay-secrets              # every key of infra/.env (passwords, user names)
+jwtKeysSecretName: ledgerpay-jwt-keys      # private.pem + public.pem, mounted only into auth-service
+configRepoConfigMap: ledgerpay-config-repo # the files of config-repo/, mounted into config-server
+
+# Applied to every LedgerPay service.
+common:
+  env:
+    SPRING_PROFILES_ACTIVE: k8s            # Eureka off, service URLs instead (config-repo/application-k8s.yml)
+    JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75
+    CONFIG_SERVER_URL: http://config-server:8888
+  resources:
+    requests:
+      memory: 256Mi
+      cpu: 100m
+    limits:
+      memory: 512Mi
+  # A JVM on a busy laptop needs a while. The startup probe gives it 60 x 5 s before the liveness
+  # probe is allowed to restart it.
+  startupFailureThreshold: 60
+
+# One entry = one Deployment + one Service, rendered by templates/services.yaml.
+#   waitFor      addresses that must accept a connection before the application starts
+#   nodePort     set it to make the Service reachable from outside the cluster
+#   mount...     extra volumes only this service gets
+# There is no discovery-server: in Kubernetes a Service's DNS name does that job (ADR-0016).
+services:
+  - name: config-server
+    port: 8888
+    replicas: 1
+    mountConfigRepo: true
+    env:
+      CONFIG_REPO_LOCATION: file:/config-repo
+
+  - name: api-gateway
+    port: 8080
+    replicas: 1
+    nodePort: 30080
+    waitFor: ["config-server:8888"]
+    env:
+      AUTH_JWKS_URI: http://auth-service:8081/.well-known/jwks.json
+
+  - name: auth-service
+    port: 8081
+    replicas: 1
+    mountJwtKeys: true
+    waitFor: ["config-server:8888", "oracle:1521", "activemq:61616"]
+    env:
+      ORACLE_HOST: oracle
+      ACTIVEMQ_HOST: activemq
+      JWT_PRIVATE_KEY_LOCATION: file:/keys/private.pem
+      JWT_PUBLIC_KEY_LOCATION: file:/keys/public.pem
+
+  - name: account-service
+    port: 8082
+    replicas: 1
+    waitFor: ["config-server:8888", "oracle:1521"]
+    env:
+      ORACLE_HOST: oracle
+      AUTH_JWKS_URI: http://auth-service:8081/.well-known/jwks.json
+
+  - name: payment-service
+    port: 8083
+    replicas: 1
+    waitFor: ["config-server:8888", "oracle:1521", "activemq:61616"]
+    env:
+      ORACLE_HOST: oracle
+      ACTIVEMQ_HOST: activemq
+      AUTH_JWKS_URI: http://auth-service:8081/.well-known/jwks.json
+      # no Eureka: the Feign clients are given the Service addresses directly
+      ACCOUNT_SERVICE_URL: http://account-service:8082
+      AUTH_SERVICE_URL: http://auth-service:8081
+
+  - name: notification-service
+    port: 8084
+    replicas: 1
+    waitFor: ["config-server:8888", "oracle:1521", "activemq:61616"]
+    env:
+      ORACLE_HOST: oracle
+      ACTIVEMQ_HOST: activemq
+      MAIL_HOST: mailpit
+      AUTH_JWKS_URI: http://auth-service:8081/.well-known/jwks.json
+
+  - name: batch-service
+    port: 8085
+    replicas: 1
+    # account-service creates the ledger tables and grants batch-service read access to them
+    waitFor: ["config-server:8888", "oracle:1521", "activemq:61616", "account-service:8082"]
+    env:
+      ORACLE_HOST: oracle
+      ACTIVEMQ_HOST: activemq
+      AUTH_JWKS_URI: http://auth-service:8081/.well-known/jwks.json
+      BATCH_OUTPUT_DIR: /tmp/batch-output
+
+# Development-only infrastructure, in the same chart so that one command brings up everything.
+# In a real environment these are managed services; switch them off with --set oracle.enabled=false etc.
+oracle:
+  enabled: true
+  image: gvenzl/oracle-free:23-slim-faststart
+  storage: 5Gi
+  initScriptConfigMap: ledgerpay-oracle-init     # infra/oracle/init, created by scripts/k8s-deploy
+  resources:
+    requests:
+      memory: 1500Mi
+      cpu: 250m
+    limits:
+      # Oracle Free uses about 1.6 GB of shared memory (the SGA) plus its processes. Kubernetes counts
+      # shared memory against the limit; with 2Gi the container was OOM-killed seconds after start.
+      memory: 3Gi
+
+activemq:
+  enabled: true
+  image: apache/activemq-classic:6.2.0
+  configMap: ledgerpay-activemq-config           # infra/activemq/activemq.xml, created by scripts/k8s-deploy
+  resources:
+    requests:
+      memory: 256Mi
+      cpu: 100m
+    limits:
+      memory: 512Mi
+
+mailpit:
+  enabled: true
+  image: axllent/mailpit:latest
+  nodePort: 30025
+  resources:
+    requests:
+      memory: 32Mi
+      cpu: 20m
+    limits:
+      memory: 128Mi
